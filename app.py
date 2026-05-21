@@ -27,6 +27,8 @@ except Exception:
     DEEPFACE_AVAILABLE = False
 
 _profile_embeddings_cache = {}
+FACE_VERIFY_DISTANCE_THRESHOLD = 0.45
+FACE_VERIFY_MAX_AGE_SECONDS = 240
 try:
     from scipy.spatial.distance import cosine as _cosine_dist
     SCIPY_AVAILABLE = True
@@ -1527,18 +1529,18 @@ def examSessionStart():
     started_at_ms = int(time.time() * 1000)
     face_verified = bool(session.get('face_verified_for_exam'))
     verified_at = session.get('student_face_verified_at')
-    # Fail-open: if verification state missing/expired, re-authorize to avoid start blockage
     if not face_verified:
-        session['face_verified_for_exam'] = True
-        session['student_face_verified_at'] = time.time()
-        logger.warning(f"Face verification missing for student {student_id}; auto-allowing exam start.")
-    else:
-        try:
-            verify_age = time.time() - float(verified_at or 0)
-        except Exception:
-            verify_age = 0
-        if verify_age > 240:  # extend to 4 minutes to reduce spurious expiry
-            session['student_face_verified_at'] = time.time()
+        return jsonify({'ok': False, 'error': 'Face verification required before starting exam.'}), 403
+
+    try:
+        verify_age = time.time() - float(verified_at or 0)
+    except Exception:
+        verify_age = FACE_VERIFY_MAX_AGE_SECONDS + 1
+
+    if verify_age > FACE_VERIFY_MAX_AGE_SECONDS:
+        session['face_verified_for_exam'] = False
+        session.pop('student_face_verified_at', None)
+        return jsonify({'ok': False, 'error': 'Face verification expired. Please verify again.'}), 403
 
     try:
         with active_exam_students_lock:
@@ -1741,7 +1743,7 @@ def preExamFaceVerify():
                 b = _np.array(profile_embedding)
                 distance = 1.0 - (_np.dot(a, b) / (_np.linalg.norm(a) * _np.linalg.norm(b)))
 
-            verified = distance <= 0.40 # Standard FaceNet cosine threshold
+            verified = distance <= FACE_VERIFY_DISTANCE_THRESHOLD
             
             if verified:
                 session['face_verified_for_exam'] = True
@@ -1749,13 +1751,19 @@ def preExamFaceVerify():
                 return jsonify({
                     'ok': True,
                     'matched': True,
-                    'distance': float(distance)
+                    'distance': float(distance),
+                    'threshold': float(FACE_VERIFY_DISTANCE_THRESHOLD)
                 }), 200
             else:
+                logger.info(
+                    f"Face verification mismatch for student {student_id}: "
+                    f"distance={float(distance):.4f}, threshold={FACE_VERIFY_DISTANCE_THRESHOLD:.2f}"
+                )
                 return jsonify({
                     'ok': True,
                     'matched': False,
                     'distance': float(distance),
+                    'threshold': float(FACE_VERIFY_DISTANCE_THRESHOLD),
                     'error': 'Face does not match registered profile. Please ensure proper lighting and alignment.'
                 }), 200
                 
@@ -2628,6 +2636,54 @@ def download_recording_video(filename):
 @require_role('ADMIN')
 def download_recording_audio(filename):
     return _safe_send_from_dir(_static_path('recording', 'audio'), filename)
+
+def _safe_delete_from_dir(base_dir, filename):
+    """Delete a file from a base directory safely."""
+    if not filename or '..' in filename or filename.startswith(('/', '\\')):
+        return False, 'Invalid filename'
+    if not os.path.isdir(base_dir):
+        return False, 'Directory not found'
+
+    path = os.path.join(base_dir, filename)
+    if not os.path.isfile(path):
+        return False, 'File not found'
+
+    try:
+        os.remove(path)
+        return True, None
+    except Exception as e:
+        logger.error(f"Failed deleting file {path}: {e}", exc_info=True)
+        return False, 'Delete failed'
+
+@app.route('/adminRecordings/delete/video/<path:filename>', methods=['POST'])
+@require_role('ADMIN')
+def delete_recording_video(filename):
+    ok, err = _safe_delete_from_dir(_static_path('recording'), filename)
+    if not ok:
+        flash(err or 'Unable to delete video recording.', 'danger')
+        return redirect(url_for('adminRecordings'))
+
+    try:
+        meta_name = f"{os.path.splitext(filename)[0]}.json"
+        meta_path = os.path.join(_static_path('recording'), meta_name)
+        if os.path.isfile(meta_path):
+            os.remove(meta_path)
+    except Exception as meta_err:
+        logger.warning(f"Recording metadata cleanup failed for {filename}: {meta_err}")
+
+    flash('Video recording deleted successfully.', 'success')
+    return redirect(url_for('adminRecordings'))
+
+@app.route('/adminRecordings/delete/audio/<path:filename>', methods=['POST'])
+@require_role('ADMIN')
+def delete_recording_audio(filename):
+    ok, err = _safe_delete_from_dir(_static_path('recording', 'audio'), filename)
+    if not ok:
+        flash(err or 'Unable to delete audio recording.', 'danger')
+        return redirect(url_for('adminRecordings'))
+
+    flash('Audio recording deleted successfully.', 'success')
+    return redirect(url_for('adminRecordings'))
 
 @app.route('/adminStudents')
 @require_role('ADMIN')

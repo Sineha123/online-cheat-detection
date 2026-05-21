@@ -243,6 +243,86 @@
             text-decoration: none;
         }
 
+        .pagination-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 18px 22px 22px;
+            border-top: 1px solid var(--gray-200);
+            flex-wrap: wrap;
+        }
+
+        .pagination-summary {
+            color: var(--gray-700);
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .pagination-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .pagination-link,
+        .pagination-current {
+            min-width: 42px;
+            height: 42px;
+            padding: 0 14px;
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            text-decoration: none;
+            border: 1px solid var(--gray-200);
+            background: var(--light);
+            color: var(--gray-700);
+            transition: all 0.2s ease;
+        }
+
+        .pagination-link:hover {
+            text-decoration: none;
+            color: #667eea;
+            border-color: #667eea;
+            transform: translateY(-1px);
+        }
+
+        .pagination-current {
+            background: var(--primary-gradient);
+            color: white;
+            border: none;
+            box-shadow: var(--shadow-md);
+        }
+
+        .pagination-ellipsis {
+            color: var(--gray-700);
+            font-weight: 700;
+            padding: 0 4px;
+        }
+
+        .page-size-form {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0;
+            color: var(--gray-700);
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .page-size-form select {
+            border: 1px solid var(--gray-300);
+            border-radius: 10px;
+            padding: 9px 12px;
+            background: var(--light);
+            color: var(--gray-900);
+            font-weight: 600;
+            outline: none;
+        }
+
         .live-indicator {
             display: inline-block;
             width: 10px;
@@ -1375,6 +1455,75 @@
                             </tbody>
                         </table>
                     </div>
+                    {% if pages and pages > 1 %}
+                    <div class="pagination-bar">
+                        <div class="pagination-summary">
+                            Showing page {{ page }} of {{ pages }} | {{ total_students }} total students
+                        </div>
+
+                        <div class="pagination-controls">
+                            <form method="GET" class="page-size-form">
+                                <label for="student-limit">Rows:</label>
+                                <input type="hidden" name="page" value="1">
+                                <select id="student-limit" name="limit" onchange="this.form.submit()">
+                                    <option value="20" {% if limit == 20 %}selected{% endif %}>20</option>
+                                    <option value="50" {% if limit == 50 %}selected{% endif %}>50</option>
+                                    <option value="100" {% if limit == 100 %}selected{% endif %}>100</option>
+                                </select>
+                            </form>
+
+                            {% if page > 1 %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=page-1, limit=limit) }}">Previous</a>
+                            {% endif %}
+
+                            {% if page > 2 %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=1, limit=limit) }}">1</a>
+                            {% endif %}
+
+                            {% if page > 3 %}
+                            <span class="pagination-ellipsis">...</span>
+                            {% endif %}
+
+                            {% if page > 1 %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=page-1, limit=limit) }}">{{ page - 1 }}</a>
+                            {% endif %}
+
+                            <span class="pagination-current">{{ page }}</span>
+
+                            {% if page < pages %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=page+1, limit=limit) }}">{{ page + 1 }}</a>
+                            {% endif %}
+
+                            {% if page < pages - 2 %}
+                            <span class="pagination-ellipsis">...</span>
+                            {% endif %}
+
+                            {% if page < pages - 1 %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=pages, limit=limit) }}">{{ pages }}</a>
+                            {% endif %}
+
+                            {% if page < pages %}
+                            <a class="pagination-link" href="{{ url_for('adminStudents', page=page+1, limit=limit) }}">Next</a>
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% elif total_students and total_students > 0 %}
+                    <div class="pagination-bar">
+                        <div class="pagination-summary">
+                            Showing all {{ total_students }} students
+                        </div>
+
+                        <form method="GET" class="page-size-form">
+                            <label for="student-limit">Rows:</label>
+                            <input type="hidden" name="page" value="1">
+                            <select id="student-limit" name="limit" onchange="this.form.submit()">
+                                <option value="20" {% if limit == 20 %}selected{% endif %}>20</option>
+                                <option value="50" {% if limit == 50 %}selected{% endif %}>50</option>
+                                <option value="100" {% if limit == 100 %}selected{% endif %}>100</option>
+                            </select>
+                        </form>
+                    </div>
+                    {% endif %}
                     {% else %}
                     <div class="text-center p-5">
                         <i class='bx bxs-user-x' style="font-size: 80px; color: #ccc;"></i>

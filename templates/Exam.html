@@ -1655,7 +1655,7 @@
         }
 
         async function verifyFaceBeforeExamStartStrong() {
-            const totalSamples = 1;
+            const totalSamples = 3;
             let matchedCount = 0;
             let lastFailureReason = '';
             const distances = [];
@@ -1674,7 +1674,7 @@
                 }
             }
 
-            const matched = matchedCount >= 1;
+            const matched = matchedCount >= 2;
             return {
                 ok: true,
                 matched: matched,
@@ -2253,6 +2253,9 @@
             badPoseFrames: 0,
             noFaceFrames: 0,
             faceObscuredFrames: 0,
+            multipleFaceSince: 0,
+            multipleFaceFrames: 0,
+            multipleFaceMisses: 0,
             gazeDirection: null,
             gazeDirectionFrames: 0,
             gazeDirectionSince: 0,
@@ -3430,22 +3433,36 @@
                             if (!flagsArr.includes('NO_FACE')) flagsArr.push('NO_FACE');
                         }
 
-                        // Require at least 2 people detected by YOLO (person_count > 1) to completely eliminate background face false positives.
-                        const isMultiPerson = m.face_count > 1 && m.person_count > 1;
-                        if (isMultiPerson) {
+                        // Multiple faces:
+                        // Use repeated face_count >= 2 as the primary signal because a second visible face
+                        // may not always produce a separate YOLO "person" box on every frame.
+                        // Keep person_count >= 2 as a stronger confirmation that can trigger slightly faster.
+                        const hasTwoFaces = Number(m.face_count || 0) >= 2;
+                        const hasTwoPersons = Number(m.person_count || 0) >= 2;
+                        const strongMultiFace = hasTwoFaces && hasTwoPersons;
+                        const reliableMultiFace = hasTwoFaces;
+                        if (reliableMultiFace) {
                             if (warningSystem.multipleFaceSince) {
                                 warningSystem.multipleFaceFrames = (warningSystem.multipleFaceFrames || 0) + 1;
                             } else {
                                 warningSystem.multipleFaceSince = nowTs;
                                 warningSystem.multipleFaceFrames = 1;
                             }
+                            warningSystem.multipleFaceMisses = 0;
+
                             const heldMultiMs = nowTs - (warningSystem.multipleFaceSince || nowTs);
-                            if (heldMultiMs >= 2000 && warningSystem.multipleFaceFrames >= 6) {
-                                flagsArr.push('MULTIPLE_FACES');
+                            const requiredMs = strongMultiFace ? 1800 : 2600;
+                            const requiredFrames = strongMultiFace ? 5 : 7;
+                            if (heldMultiMs >= requiredMs && warningSystem.multipleFaceFrames >= requiredFrames) {
+                                if (!flagsArr.includes('MULTIPLE_FACES')) flagsArr.push('MULTIPLE_FACES');
                             }
                         } else {
-                            warningSystem.multipleFaceSince = 0;
-                            warningSystem.multipleFaceFrames = 0;
+                            warningSystem.multipleFaceMisses = (warningSystem.multipleFaceMisses || 0) + 1;
+                            if (warningSystem.multipleFaceMisses >= 3) {
+                                warningSystem.multipleFaceSince = 0;
+                                warningSystem.multipleFaceFrames = 0;
+                                warningSystem.multipleFaceMisses = 0;
+                            }
                         }
 
                         const gazeFlags = ['GAZE_LEFT', 'GAZE_RIGHT', 'GAZE_UP', 'GAZE_DOWN', 'GAZE_UP_LEFT', 'GAZE_UP_RIGHT', 'GAZE_DOWN_LEFT', 'GAZE_DOWN_RIGHT'];
@@ -3508,6 +3525,9 @@
                                     warningSystem.addWarning({ type: 'PROHIBITED_OBJECT', details: `Prohibited item detected: ${banned[0]}`, severity: 'high', student_id: studentId });
                                 } else if (flagsArr.includes('MULTIPLE_FACES')) {
                                     warningSystem.addWarning({ type: 'MULTIPLE_FACES', details: 'Multiple people detected in camera feed', severity: 'high', student_id: studentId });
+                                    warningSystem.multipleFaceSince = 0;
+                                    warningSystem.multipleFaceFrames = 0;
+                                    warningSystem.multipleFaceMisses = 0;
                                 } else if (flagsArr.includes('NO_FACE')) {
                                     warningSystem.addWarning({ type: 'NO_FACE', details: 'No face detected for several seconds', severity: 'high', student_id: studentId });
                                     warningSystem.noFaceFrames = 0;
@@ -3837,12 +3857,12 @@
             started: false,
             cooldownUntil: 0,
             speakingSince: 0,
-            minSpeechMs: 200,           // sustained speech trigger — reasonable gap to avoid noise spikes
-            longSpeechMs: 380,          // long continuous speech trigger
+            minSpeechMs: 420,           // require more sustained speech before warning
+            longSpeechMs: 900,          // only clearly sustained talking should trigger fast
             cumulativeSpeechMs: 0,      // rolling talk-time bucket
             bucketWindowMs: 12000,
             bucketResetAt: 0,
-            minRms: 0.05,               // VERY WEAK voice detection: requires loud voice or very close speech to trigger
+            minRms: 0.07,               // raise minimum energy floor to ignore weak ambient noise
             noiseFloor: null,
             micWarnCooldownUntil: 0,
             audioTrack: null,
@@ -3982,7 +4002,7 @@
                     const windRatio = total > 0 ? (lowWindBand / total) : 0;
                     if (this.noiseFloor == null) this.noiseFloor = rms;
                     else this.noiseFloor = (0.97 * this.noiseFloor) + (0.03 * rms);
-                    const dynRmsThreshold = Math.max(this.minRms, this.noiseFloor * 1.1);
+                    const dynRmsThreshold = Math.max(this.minRms, this.noiseFloor * 1.35);
                     let zc = 0;
                     for (let i = 1; i < timeBuf.length; i++) {
                         const a = timeBuf[i - 1];
@@ -4002,15 +4022,15 @@
                     const inCalibration = Date.now() < this.calibrationUntil;
                     const energyGate = rms >= dynRmsThreshold;
                     // Moderate speech band ratio — not too strict (0.12 avoids noise yet allows whispers)
-                    const speechBandGate = speechRatio >= 0.28 && speechBand >= 10;
-                    const frequencyGate = dominantHz >= 80 && dominantHz <= 4000;
-                    const nonWindGate = windRatio <= 0.40;
-                    const zcrGate = zcr >= 0.001 && zcr <= 0.50;
+                    const speechBandGate = speechRatio >= 0.40 && speechBand >= 18;
+                    const frequencyGate = dominantHz >= 110 && dominantHz <= 3400;
+                    const nonWindGate = windRatio <= 0.28;
+                    const zcrGate = zcr >= 0.01 && zcr <= 0.22;
                     // Whisper gate: moderate threshold (0.18) so quiet speech still detected
-                    const whisperGate = (rms >= (dynRmsThreshold * 0.92)) && (speechRatio >= 0.35) && frequencyGate && nonWindGate && zcrGate;
+                    const whisperGate = (rms >= (dynRmsThreshold * 1.12)) && (speechRatio >= 0.48) && frequencyGate && nonWindGate && zcrGate;
                     // NOTE: backupVoiceGate REMOVED — it fired on any RMS 5% above noise (catches air/fans)
                     // NOTE: standalone rmsBurst trigger REMOVED — loud non-voice sounds would fire it
-                    const rmsBurst = rms >= (dynRmsThreshold * 2.0);
+                    const rmsBurst = rms >= (dynRmsThreshold * 2.4);
                     // looksLikeHumanVoice: must pass ALL main gates, OR whisperGate, OR main gates + rmsBurst
                     const looksLikeHumanVoice = (!inCalibration) && (
                         (energyGate && speechBandGate && frequencyGate && nonWindGate && zcrGate) ||
@@ -4057,12 +4077,12 @@
 
                         const sustainedTalking = speechMs >= this.minSpeechMs;
                         const veryLongTalking = speechMs >= this.longSpeechMs;
-                        const repeatedTalking = this.cumulativeSpeechMs >= 450;
-                        const enoughVoicedFrames = this.voicedFrames >= 1;
-                        const rmsBurstLocal = rms >= (dynRmsThreshold * 1.7);
+                        const repeatedTalking = this.cumulativeSpeechMs >= 900;
+                        const enoughVoicedFrames = this.voicedFrames >= 3;
+                        const rmsBurstLocal = rms >= (dynRmsThreshold * 2.1);
 
                         if (((sustainedTalking && (repeatedTalking || enoughVoicedFrames)) || veryLongTalking || rmsBurstLocal) && now >= this.cooldownUntil) {
-                            this.cooldownUntil = now + 3500;  // 3.5s between voice warnings
+                            this.cooldownUntil = now + 6000;  // longer gap between voice warnings
                             this.speakingSince = 0;
                             this.cumulativeSpeechMs = 0;
                             this.voicedFrames = 0;
@@ -4429,7 +4449,7 @@
     </script>
 <!-- ═══════ FLOATING PROCTOR PANEL ═══════ -->
 <style>
-  #proctorPanel { position:fixed; bottom:16px; right:16px; z-index:9999; width:360px; font-family:'Segoe UI',sans-serif; filter:drop-shadow(0 4px 20px rgba(0,0,0,0.35)); }
+  #proctorPanel { display:none !important; position:fixed; bottom:16px; right:16px; z-index:9999; width:360px; font-family:'Segoe UI',sans-serif; filter:drop-shadow(0 4px 20px rgba(0,0,0,0.35)); }
   #proctorPanel .pp-header { background:linear-gradient(135deg,#1e1b4b,#312e81); color:#fff; padding:10px 14px; border-radius:10px 10px 0 0; display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; }
   #proctorPanel .pp-header.collapsed { border-radius:10px; }
   #proctorPanel .pp-badge { font-size:11px; font-weight:700; padding:3px 8px; border-radius:6px; }
