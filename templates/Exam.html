@@ -1165,8 +1165,8 @@
                                 style="color: rgba(255, 255, 255, 0.8); font-size: 14px; margin: 0; margin-bottom: 15px;">
                                 Your exam session will be monitored for academic integrity.
                             </p>
-                            <!-- Real-time Suspicion Score UI -->
-                            <div style="background: rgba(0,0,0,0.2); border-radius: 8px; padding: 10px;">
+                            <!-- Real-time Suspicion Score UI (hidden from student view) -->
+                            <div style="display:none; background: rgba(0,0,0,0.2); border-radius: 8px; padding: 10px;">
                                 <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
                                     <span style="color: #fff; font-size: 12px; font-weight: bold;"><i
                                             class="fas fa-microchip me-1"></i> Local AI Analysis:</span>
@@ -2809,10 +2809,11 @@
                 const headYaw = Number.isFinite(headYawDeg) ? headYawDeg : 0;
 
                 // GitHub reference thresholds (fast + directional)
+                // Lowered HARD_PITCH (7) and CENTER_PITCH (5) for fast, normal-light eyes-up detection
                 const CENTER_YAW = 5;
-                const CENTER_PITCH = 7;
+                const CENTER_PITCH = 5;  // Reduced from 7 for faster eyes-up trigger
                 const HARD_YAW = 10;
-                const HARD_PITCH = 10; // Lowered to 10 for highly responsive eyes up detection
+                const HARD_PITCH = 7;  // Reduced from 10 — detects upward gaze much faster
                 const HEAD_YAW = 6;
 
                 if (Math.abs(yaw) <= CENTER_YAW && pitch <= CENTER_PITCH) {
@@ -2866,8 +2867,8 @@
                 const map = {
                     'GAZE_LEFT': 'Please look at the screen (looking left)',
                     'GAZE_RIGHT': 'Please look at the screen (looking right)',
-                    'GAZE_UP': 'Eyes going above the screen - refocus on exam',
-                    'GAZE_DOWN': 'Eyes going below the screen - refocus on exam',
+                    'GAZE_UP': 'You are looking above the screen — please focus on the exam',
+                    'GAZE_DOWN': 'You are looking below the screen — please focus on the exam',
                     'GAZE_UP_LEFT': 'Looking away (up-left)',
                     'GAZE_UP_RIGHT': 'Looking away (up-right)',
                     'GAZE_DOWN_LEFT': 'Looking away (down-left)',
@@ -3357,10 +3358,10 @@
                                 warningSystem.gazeDirectionFrames += 1;
                             }
                             const heldMs = nowTs - (warningSystem.gazeDirectionSince || nowTs);
-                            // ~0.8s persistence for left/right, 1.2s for UP
-                            let thresholdMs = 800;
+                            // ~0.6s persistence for left/right/UP — fast and responsive like L/R detection
+                            let thresholdMs = 600;
                             if (gazeDir.code.includes('UP')) {
-                                thresholdMs = 1200;
+                                thresholdMs = 700;  // Eyes-up: fast (was 1200ms), matches L/R speed
                             }
                             if (heldMs >= thresholdMs && warningSystem.gazeDirectionFrames >= 2 && gazeDir.flag) {
                                 if (!flagsArr.includes(gazeDir.flag)) flagsArr.push(gazeDir.flag);

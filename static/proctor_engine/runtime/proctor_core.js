@@ -99,11 +99,11 @@ const YOLO_INPUT_SIZE = 640;
 const NIQAB_MODE_ENABLED = true;
 const EYE_PAIR_MIN_SEPARATION = 40;
 const EYE_PAIR_MAX_SEPARATION = 200;
-const GAZE_HORIZONTAL_THRESHOLD = 0.32;
-const GAZE_VERTICAL_DOWN_THRESHOLD = 0.25;
-const GAZE_VERTICAL_UP_THRESHOLD = 0.25;
-const GAZE_HORIZONTAL_SUSTAIN_MS = 1500;
-const GAZE_VERTICAL_SUSTAIN_MS = 2e3;
+const GAZE_HORIZONTAL_THRESHOLD = 0.28;
+const GAZE_VERTICAL_DOWN_THRESHOLD = 0.22;
+const GAZE_VERTICAL_UP_THRESHOLD = 0.18;  // Lowered for faster eyes-up detection
+const GAZE_HORIZONTAL_SUSTAIN_MS = 1200;
+const GAZE_VERTICAL_SUSTAIN_MS = 900;  // Faster sustain for eyes-up
 const BOOK_LABELS = ["book", "notebook", "paper", "magazine", "journal", "document", "folder", "textbook", "copy", "register"];
 const BOOK_CONFIDENCE_THRESHOLD = 0.3;
 const BOOK_AREA_MIN_RATIO = 0.02;
@@ -565,8 +565,9 @@ class ProctorCore {
         const g = data[idx + 1];
         const b = data[idx + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum < 90) {
-          colEnergy[x] += (90 - lum);
+        // Adaptive threshold: works in normal light (lum < 110) instead of just dark (< 90)
+        if (lum < 110) {
+          colEnergy[x] += (110 - lum);
         }
         samples++;
       }
@@ -662,7 +663,8 @@ class ProctorCore {
       const mean = sum / Math.max(1, len);
       const variance = sumSq / Math.max(1, len) - mean * mean;
       const areaRatio = regionW * regionH / Math.max(1, frameW * frameH);
-      return mean > 105 && mean < 235 && variance < 1400 && areaRatio >= BOOK_AREA_MIN_RATIO;
+      // Lowered brightness floor (75) to detect books in normal/dim lighting
+      return mean > 75 && mean < 245 && variance < 2200 && areaRatio >= BOOK_AREA_MIN_RATIO;
     } catch (e) {
       return false;
     }

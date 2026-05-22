@@ -3097,7 +3097,11 @@ def api_detect_eyes():
             logger.warning(f"Haarcascade eye file missing at {cascade_path}. Returning empty detections.")
             return jsonify({'eye_pairs': 0, 'bboxes': [], 'warning': 'cascade_missing'})
         eye_cascade = _cv2.CascadeClassifier(cascade_path)
-        detections = eye_cascade.detectMultiScale(img, scaleFactor=1.1, minNeighbors=3, minSize=(20, 20))
+        # Apply CLAHE for better detection in normal (non-bright) lighting conditions
+        clahe = _cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+        img = clahe.apply(img)
+        # scaleFactor=1.05 gives finer scale steps; minNeighbors=2 is less strict for normal light
+        detections = eye_cascade.detectMultiScale(img, scaleFactor=1.05, minNeighbors=2, minSize=(18, 18))
         bboxes = [[int(x), int(y), int(w), int(h)] for (x, y, w, h) in detections]
         eye_pairs = max(1, len(bboxes) // 2) if len(bboxes) >= 2 else len(bboxes) // 2
         return jsonify({'eye_pairs': eye_pairs, 'bboxes': bboxes})
@@ -3127,14 +3131,19 @@ def api_detect_book():
             return jsonify({'book_detected': False, 'error': 'decode_failed'}), 400
         h, w = img.shape[:2]
         gray = _cv2.cvtColor(img, _cv2.COLOR_BGR2GRAY)
-        gray = _cv2.GaussianBlur(gray, (5, 5), 0)
-        edges = _cv2.Canny(gray, 40, 120)
+        # CLAHE improves contrast in normal/dim lighting so edges are detectable
+        clahe = _cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        gray = clahe.apply(gray)
+        # Bilateral filter preserves edges better than Gaussian blur
+        gray = _cv2.bilateralFilter(gray, 9, 75, 75)
+        # Lower Canny thresholds detect edges in normal/lower-contrast lighting
+        edges = _cv2.Canny(gray, 25, 80)
         contours, _ = _cv2.findContours(edges, _cv2.RETR_EXTERNAL, _cv2.CHAIN_APPROX_SIMPLE)
         detected = False
         for cnt in contours:
             # Normal, robust thresholds for accurate book/paper detection
             area = _cv2.contourArea(cnt)
-            if area < 800: # Lowered threshold to detect smaller/distant books
+            if area < 500:  # Lowered from 800 to detect smaller/distant books in normal light
                 continue
             rect = _cv2.minAreaRect(cnt)
             (cx, cy), (rw, rh), _ = rect
@@ -3142,12 +3151,12 @@ def api_detect_book():
                 continue
             aspect = max(rw, rh) / max(1e-3, min(rw, rh))
             # Relaxed aspect ratio for tilted books
-            if aspect > 6.0: 
+            if aspect > 6.0:
                 continue
             hull = _cv2.convexHull(cnt)
             hull_area = _cv2.contourArea(hull)
             solidity = area / max(hull_area, 1e-3)
-            if solidity < 0.35: # Lowered solidity to reliably detect books held by hands
+            if solidity < 0.28:  # Lowered from 0.35 for better detection when held by hands in normal light
                 continue
             detected = True
             break
